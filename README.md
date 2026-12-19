@@ -11,14 +11,14 @@
 在 Foundry 设置页进入「附加模组 → 安装模组」，将下方链接粘贴到 Manifest URL 输入框。
 
 ```text
-https://github.com/BerTinaAlf/character-binder/releases/latest/download/module.json
+https://raw.githubusercontent.com/BerTinaAlf/character-binder/main/character-binder/module.json
 ```
 
 1. 安装 Character Binder，出现依赖提示后选择「自动安装依赖」。
 2. 进入需要共享角色的世界，在「管理模组」中同时启用 Character Binder 和 Character Binder Data。
 3. 打开右侧角色目录，点击「Character Binder · 角色册」。
 
-如果需要单独安装前置模组，可使用 [Character Binder Data 安装清单](https://github.com/BerTinaAlf/character-binder/releases/latest/download/character-binder-data.json)。
+如果需要单独安装前置模组，可使用 [Character Binder Data 安装清单](https://raw.githubusercontent.com/BerTinaAlf/character-binder/main/character-binder-data/module.json)。
 
 ## 第一次使用
 

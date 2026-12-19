@@ -2,17 +2,17 @@
   "id": "character-binder",
   "title": "Character Binder",
   "description": "角色卡册 · 由 GM 确认玩家身份，跨世界保存、带入、展示和携带 PC。需要同时启用 Character Binder Data。",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "authors": [{ "name": "法师鹅肝" }],
   "url": "https://github.com/BerTinaAlf/character-binder",
-  "manifest": "https://github.com/BerTinaAlf/character-binder/releases/latest/download/module.json",
-  "download": "https://github.com/BerTinaAlf/character-binder/releases/download/v0.1.0/character-binder.zip",
+  "manifest": "https://raw.githubusercontent.com/BerTinaAlf/character-binder/main/character-binder/module.json",
+  "download": "https://github.com/BerTinaAlf/character-binder/releases/download/v0.1.1/character-binder.zip",
   "compatibility": { "minimum": "14", "verified": "14.370" },
   "relationships": {
     "requires": [{
       "id": "character-binder-data",
       "type": "module",
-      "manifest": "https://github.com/BerTinaAlf/character-binder/releases/latest/download/character-binder-data.json",
+      "manifest": "https://raw.githubusercontent.com/BerTinaAlf/character-binder/main/character-binder-data/module.json",
       "compatibility": { "minimum": "1.0.0" },
       "reason": "共享角色档案库"
     }]
