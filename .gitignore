@@ -1,0 +1,7 @@
+# Foundry runtime data is never part of a release
+storage/
+packs/
+*.log
+*.zip
+.DS_Store
+Thumbs.db
