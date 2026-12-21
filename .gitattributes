@@ -1,0 +1,3 @@
+# Foundry looks for one module.json in main.zip. Export only the main module.
+/* export-ignore
+/character-binder -export-ignore

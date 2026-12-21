@@ -3,5 +3,6 @@ storage/
 packs/
 *.log
 *.zip
+!/character-binder-data.zip
 .DS_Store
 Thumbs.db

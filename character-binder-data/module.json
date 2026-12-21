@@ -2,11 +2,11 @@
   "id": "character-binder-data",
   "title": "Character Binder Data",
   "description": "Character Binder 的必需前置模组。用于保存角色存档和玩家绑定信息，支持在同一服务器上跨世界使用。请定期备份本模组的 storage 目录。",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "authors": [{ "name": "法师鹅肝" }],
   "url": "https://github.com/BerTinaAlf/character-binder",
   "manifest": "https://raw.githubusercontent.com/BerTinaAlf/character-binder/main/character-binder-data/module.json",
-  "download": "https://github.com/BerTinaAlf/character-binder/releases/download/v0.1.1/character-binder-data.zip",
+  "download": "https://raw.githubusercontent.com/BerTinaAlf/character-binder/main/character-binder-data.zip",
   "compatibility": { "minimum": "14", "verified": "14.370" },
   "persistentStorage": true,
   "packs": [
