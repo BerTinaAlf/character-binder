@@ -1,8 +1,8 @@
 import {ID, MAX_SIZE, escapeHTML as h, check, readFileData} from "./model.mjs";
-import {isGM, isPC, registerQueries, request, notifyAccount} from "./archive.mjs";
+import {isGM, isPC, registerQueries, request, notifyAccount, deleteDialog} from "./archive.mjs";
 import {markup, icon, pcTitle, profileName, imagePath, option, matches} from "./view.mjs";
 
-const {ApplicationV2, DialogV2} = foundry.applications.api;
+const {DialogV2} = foundry.applications.api;
 const gm = () => isGM(game.user);
 const inform = message => ui.notifications.info("Character Binder | " + h(message));
 const warn = error => ui.notifications.warn("Character Binder | " + h(error.message ?? error));
@@ -77,45 +77,66 @@ async function preview(file) {
   await sheet.render({force:true});
 }
 
-class Binder extends ApplicationV2 {
-  static DEFAULT_OPTIONS = {
-    id: ID, classes:["character-binder"], position:{width:540,height:432},
-    window:{title:"Character Binder",icon:"fa-solid fa-book-bookmark",resizable:true}
-  };
-
+class Binder {
   person = "";
   tab = "shelf";
   filter = "";
   data = {};
   busy = false;
+  revision = 0;
 
-  async _prepareContext() {
-    try {
-      let data = await request({op:"list", person:this.person});
-      if (gm() && !data.person) {
-        if (!data.people.length) this.tab = "accounts";
-        else {
-          const selected = data.people.find(p=>p.user && game.users.get(p.user)?.active) ?? data.people[0];
-          data = await request({op:"list",person:selected.id});
-        }
-      }
-      this.person = data.person?.id ?? "";
-      this.data = data;
-      return {data};
-    } catch (err) { return {data:{}, error:err.message}; }
+  constructor() {
+    this.dialog = new DialogV2({
+      id: ID, classes:[ID], position:{width:540,height:432},
+      window:{title:"Character Binder",icon:"fa-solid fa-book-bookmark",resizable:true,minimizable:true},
+      modal:false, form:{closeOnSubmit:false},
+      content:'<div class="standard-form cb-app"></div>',
+      buttons:[{
+        action:"refresh", type:"button", label:"", tooltip:"刷新", class:"inline-control icon fa-solid fa-rotate",
+        callback:(_,button)=>this.dispatch(button)
+      }]
+    });
+    this.dialog.addEventListener("render",()=>this.draw());
   }
 
-  async _renderHTML({data,error}) { return markup(data, this.tab, this.filter, error); }
+  get rendered() { return this.dialog.rendered; }
 
-  _replaceHTML(html, content) {
-    const scroll = content.querySelector(".cb-scroll")?.scrollTop ?? 0;
-    content.innerHTML = html;
-    const root = content.querySelector(".cb-app");
+  async refresh(force=false) {
+    if (!force && !this.rendered) return;
+    // A later profile selection or GM notification may finish loading first.
+    const revision = ++this.revision;
+    let data, error;
+    try {
+      data = await request({op:"list", person:this.person});
+      if (gm() && !data.person && data.people.length) {
+        const selected = data.people.find(p=>p.user && game.users.get(p.user)?.active) ?? data.people[0];
+        data = await request({op:"list",person:selected.id});
+      }
+    } catch (err) { error = err.message || String(err); }
+    // Forced renders maximize the dialog. Let Foundry finish collapsing it first.
+    while (force && this.dialog.minimized && this.dialog.element?.classList.contains("minimizing")) {
+      await new Promise(requestAnimationFrame);
+    }
+    if (revision !== this.revision) return this.dialog;
+    if (!error && gm() && !data.people.length) this.tab = "accounts";
+    if (!error) this.person = data.person?.id ?? "";
+    this.data = error ? {} : data;
+    this.error = error;
+    this.scroll = this.dialog.element?.querySelector(".cb-scroll")?.scrollTop ?? 0;
+    return this.dialog.render({force});
+  }
+
+  draw() {
+    const root = this.dialog.element.querySelector(".cb-app");
+    root.innerHTML = markup(this.data, this.tab, this.filter, this.error);
+    // Keep the dialog's refresh action in the toolbar, leaving the list its full height.
+    root.querySelector(".cb-tools").append(this.dialog.element.querySelector(".form-footer"));
     root.addEventListener("click", e=>{
       const button = e.target.closest("[data-cb]");
       if (button) this.dispatch(button);
     });
     root.addEventListener("keydown", e=>{
+      if (e.key === "Enter" && e.target.matches("input[type=search]")) e.preventDefault();
       if (["Enter"," "].includes(e.key) && e.target.matches("a[data-cb]")) {
         e.preventDefault();
         this.dispatch(e.target);
@@ -138,7 +159,7 @@ class Binder extends ApplicationV2 {
     });
     this.search(root);
     const panel = root.querySelector(".cb-scroll");
-    if (panel) panel.scrollTop = scroll;
+    if (panel) panel.scrollTop = this.scroll;
   }
 
   search(root) {
@@ -150,10 +171,6 @@ class Binder extends ApplicationV2 {
     });
     const hint = root.querySelector(".cb-no-match");
     if (hint) hint.hidden = count > 0;
-  }
-
-  async refresh() {
-    if (this.rendered) await this.render({force:false});
   }
 
   async bindRow(row) {
@@ -186,17 +203,26 @@ class Binder extends ApplicationV2 {
   }
 
   async more(card) {
+    const person = this.data.person;
     const buttons = [];
     if (card.system === game.system.id) buttons.push({action:"preview",label:"查看存档",icon:"fa-solid fa-eye"});
     buttons.push({action:"export", label:"导出 JSON",icon:"fa-solid fa-download"});
     const others = this.data.people?.filter(p=>p.id !== this.person);
     if (others?.length) buttons.push({action:"move",label:"转移归属",icon:"fa-solid fa-user-pen"});
+    buttons.push({action:"delete",label:gm() ? "删除存档" : "申请删除",icon:"fa-solid fa-trash",type:"button"});
     buttons.push({action:"close",label:"关闭",default:true});
     const action = await DialogV2.wait({
-      window:{title:"档案操作"}, position:{width:470},
+      window:{title:"档案操作"}, position:{width:buttons.length > 4 ? 580 : 470},
       content:`<p><strong>${h(card.name)}</strong> · ${h(pcTitle(card))}</p>
         <p>${h(card.origin)} · ${h(new Date(card.savedAt).toLocaleString())}</p>`,buttons
     });
+    if (action === "delete") {
+      if (!await DialogV2.confirm(deleteDialog(person,card))) return;
+      if (!gm()) inform("已请求 GM 批准删除。");
+      await send("delete",person.id,card);
+      inform(`已删除「${card.name}」的共享存档。`);
+      return this.refresh();
+    }
     if (action === "preview") return preview(await send("export",this.person,card));
     if (action === "export") {
       const file = await send("export",this.person,card);
@@ -220,7 +246,7 @@ class Binder extends ApplicationV2 {
     this.busy = true;
     button.disabled = true;
     try {
-      const op = button.dataset.cb;
+      const op = button.dataset.cb ?? button.dataset.action;
       const id = button.closest("[data-card]")?.dataset.card;
       const card = this.data.cards?.find(c=>c.id === id);
       switch(op) {
@@ -253,7 +279,7 @@ let app;
 function openBinder(tab) {
   app ??= new Binder();
   if (tab) app.tab = tab;
-  return app.render({force:true});
+  return app.refresh(true);
 }
 
 Hooks.once("init",()=>{

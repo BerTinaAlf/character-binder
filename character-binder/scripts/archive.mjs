@@ -15,6 +15,7 @@ let queue = Promise.resolve();
 let usedIndex = false;
 let refreshOnHandoff = false;
 const pending = new Set();
+const approvalMs = 115000;
 
 function packForGM() {
   check(isGM(game.user), "需要正式 GM 管理角色档案。");
@@ -32,6 +33,9 @@ async function catalog() {
   // Writes are private to the active GM. Refresh an older GM's cache on handoff.
   if (refreshOnHandoff) {
     const documents = await pack.getDocuments();
+    // A previous GM may have removed entries without broadcasting their private contents.
+    const live = new Set(documents.map(doc => doc.id));
+    for (const id of index.keys()) if (!live.has(id)) pack.delete(id); // Local cache only.
     for (const doc of documents) pack.set(doc.id, doc);
     refreshOnHandoff = false;
   }
@@ -50,13 +54,20 @@ async function catalog() {
   return db;
 }
 
-async function write(db, id, meta, actor) {
-  const {pack} = db;
-  const flags = {meta: JSON.stringify(meta)};
-  if (actor) flags.body = JSON.stringify(actor);
+async function withUnlockedPack(pack, change) {
   const locked = pack.locked;
   if (locked) await pack.configure({locked: false});
   try {
+    return await change();
+  } finally {
+    if (locked) await pack.configure({locked: true});
+  }
+}
+
+async function write({pack}, id, meta, actor) {
+  const flags = {meta: JSON.stringify(meta)};
+  if (actor) flags.body = JSON.stringify(actor);
+  await withUnlockedPack(pack, async () => {
     if (id) {
       const doc = await pack.getDocument(id);
       check(doc, "档案已不存在，请刷新。");
@@ -67,9 +78,19 @@ async function write(db, id, meta, actor) {
       const doc = await pack.documentClass.create({name, flags: {[STORE]: flags}}, {pack: PACK, renderSheet: false, broadcast: false});
       check(doc, "档案创建失败。");
     }
-  } finally {
-    if (locked) await pack.configure({locked: true});
-  }
+  });
+}
+
+async function deleteCard(pack, card) {
+  // Re-read the stored document, not just the GM's cached index, before permanent deletion.
+  const [doc] = await pack.getDocuments({_id: card.entryId});
+  const current = JSON.parse(doc?.flags?.[STORE]?.meta ?? "null");
+  check(current?.kind === "pc" && current.id === card.id && current.person === card.person
+    && current.savedAt === card.savedAt, "存档已变化，请刷新后重试。");
+  await withUnlockedPack(pack, async () => {
+    const removed = await doc.delete({render: false, broadcast: false});
+    check(removed?.id === card.entryId, "存档未删除，请刷新后重试。");
+  });
 }
 
 async function putCard(db, card, data) {
@@ -188,9 +209,13 @@ async function perform(request, user, approved = false) {
   const card = db.cards.find(c => c.id === request.id && c.person === person.id);
   check(card, "找不到此 PC，或你没有访问权限。");
   if (request.op === "export") return fileData(card, await snapshot(db, card));
-  if (request.op === "restore") {
-    check(card.savedAt === request.savedAt, "存档已变化，请刷新后重试。");
-    return restore(db, person, card, admin || approved);
+  if (request.op === "restore" || request.op === "delete") {
+    check(Number.isFinite(request.savedAt) && card.savedAt === request.savedAt, "存档已变化，请刷新后重试。");
+    if (request.op === "restore") return restore(db, person, card, admin || approved);
+    if (!admin && !approved) return {approval: true, person, card};
+    await deleteCard(db.pack, card);
+    if (admin) notifyAccount(linkHere(person)?.user);
+    return {};
   }
   if (request.op === "move" && admin) {
     const target = db.people.find(p => p.id === request.target);
@@ -209,24 +234,49 @@ function serial(request, user, approved) {
   return operation;
 }
 
+export function deleteDialog(person, card, requester) {
+  const applying = !isGM(game.user);
+  const title = requester ? "删除申请" : applying ? "申请删除存档" : "删除存档";
+  const action = requester ? "批准删除" : applying ? "发送申请" : "永久删除";
+  const who = requester ? `玩家「${escapeHTML(requester.name)}」申请删除` : applying ? "向 GM 申请删除" : "确定删除";
+  const owner = requester?.name === person.name ? "自己" : `「${escapeHTML(person.name)}」`;
+  return {
+    window: {title: "Character Binder · " + title}, position: {width: 440},
+    content: `<p>${who}${owner}角色册中的 <strong>${escapeHTML(card.name)}</strong>？</p>
+      <p>${escapeHTML(card.origin)} · ${escapeHTML(new Date(card.savedAt).toLocaleString())}</p>
+      <p>这份共享存档将从所有世界的角色册中移除，无法撤销。各世界已有的角色卡和账号绑定会保留。</p>`,
+    yes: {label: action, icon: applying ? "fa-solid fa-paper-plane" : "fa-solid fa-trash", type: "button"},
+    no: {label: requester ? "拒绝" : "取消", default: true}
+  };
+}
+
 // The Foundry query context supplies the requester. No user ID from the payload authorizes a request.
 async function respond(request, {user}) {
   check(isGM(game.user) && request && typeof request.op === "string", "无效的角色册请求。");
   const result = await serial(request, user);
   if (!result.approval) return result;
-  check(!pending.has(user.id), "已有导入请求等待 GM 确认。");
+  check(!pending.has(user.id), "已有申请等待 GM 确认。");
   pending.add(user.id);
+  let timer;
   try {
     const started = Date.now();
-    const allowed = await foundry.applications.api.DialogV2.confirm({
+    const removing = request.op === "delete";
+    const options = removing ? deleteDialog(result.person, result.card, user) : {
       window: {title: "Character Binder · 导入申请"},
       content: "<p>" + escapeHTML(user.name) + " 希望将「" + escapeHTML(result.name) + "」带入当前世界并获得控制权。</p>",
       yes: {label: "允许导入"}, no: {label: "拒绝"}
+    };
+    const allowed = await foundry.applications.api.DialogV2.confirm({
+      ...options,
+      render: (_, dialog) => { timer ??= setTimeout(() => dialog.close(), approvalMs); }
     });
-    check(allowed, "GM 未批准此次导入。");
-    check(Date.now() - started < 115000, "申请已超时，请重新发起。");
+    check(Date.now() - started < approvalMs, "申请已超时，请重新发起。");
+    check(allowed, removing ? "GM 未批准删除。" : "GM 未批准此次导入。");
     return await serial(request, user, true);
-  } finally { pending.delete(user.id); }
+  } finally {
+    clearTimeout(timer);
+    pending.delete(user.id);
+  }
 }
 
 export function registerQueries(refresh) {
@@ -235,7 +285,7 @@ export function registerQueries(refresh) {
   });
   CONFIG.queries[query] = async (payload, context) => {
     const result = await respond(payload, context);
-    if (["restore","save","bind","file","move"].includes(payload.op)) refresh();
+    if (["restore","save","bind","file","move","delete"].includes(payload.op)) refresh();
     return result;
   };
   CONFIG.queries[notice] = (_, {user}) => { if (isGM(user)) refresh(); return true; };
@@ -252,5 +302,5 @@ export async function request(payload) {
   check(gm, "请等一位正式 GM 上线后再打开共享角色册。");
   if (gm.id === game.user.id) return respond(payload, {user:game.user});
   check(game.user.hasPermission("QUERY_USER"), "请 GM 在权限设置中允许玩家查询用户（Query User）。");
-  return gm.query(query, payload, {timeout: payload.op === "restore" ? 120000 : 25000});
+  return gm.query(query, payload, {timeout: ["restore","delete"].includes(payload.op) ? approvalMs + 5000 : 25000});
 }

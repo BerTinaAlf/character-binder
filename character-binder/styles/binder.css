@@ -1,8 +1,8 @@
 .directory-header .cb-launch { flex:none; width:100%; margin-top:4px; }
-#character-binder .cb-app { min-height:0; height:100%; }
+#character-binder :is(.dialog-form,.dialog-content,.cb-app) { flex:1; min-height:0; }
 #character-binder .cb-scroll { flex:1; min-height:0; padding:0; margin:0; }
 #character-binder .cb-tools, #character-binder [data-card] { flex:none; align-items:center; gap:8px; }
-#character-binder :is(button,img,small) { flex:none; }
+#character-binder :is(button,img,small,.form-footer) { flex:none; }
 #character-binder .cb-row label { overflow-wrap:anywhere; }
 #character-binder [data-card] { padding:6px 2px; border-bottom:1px solid var(--color-border-light-tertiary); }
 #character-binder [data-card] img { object-fit:cover; }

@@ -70,5 +70,5 @@ export function markup(data, tab, filter, error) {
     ${data.cards.length ? `<ol class="plain scrollable cb-scroll">${data.cards.map(c=>row(c,admin)).join("")}
       <li class="cb-no-match" hidden>没有匹配的角色</li></ol>` :
       '<p class="hint">暂时没有存档。可在角色目录右键选择「保存至角色册」。</p>'}`;
-  return `<div class="standard-form cb-app"><div class="flexrow cb-tools">${selector}${nav}${button("refresh","rotate","刷新",true)}</div>${body}</div>`;
+  return `<div class="flexrow cb-tools">${selector}${nav}</div>${body}`;
 }
